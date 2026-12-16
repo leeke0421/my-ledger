@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -256,7 +256,7 @@ function render() {
 const FLOW = {
   income: { t: '수입', c: '#2f6f62' }, borrow: { t: '빌린 돈·꺼낸 돈', c: '#7fb3a5' },
   fixed: { t: '고정비', c: '#3b6fb6' }, card: { t: '카드값', c: '#d1782e' }, living: { t: '생활비', c: '#c2465b' },
-  saving: { t: '저축', c: '#8a5cc2' }, repay: { t: '대출 상환', c: '#5c6b7a' },
+  saving: { t: '저축', c: '#8a5cc2' }, repay: { t: '대출 상환·이자', c: '#5c6b7a' },
 };
 const IN_KEYS = ['income', 'borrow'], OUT_KEYS = ['fixed', 'card', 'living', 'saving', 'repay'];
 const mainAcc = () => { const s = st(); return s.accounts.find(a => a.id === s.settings.mainAccountId && !a.archived) || accs(['bank'])[0]; };
@@ -339,15 +339,15 @@ function upByDate(up, main) {
 // ── 고정비: 매달 반복되는 수입·지출 ───────────────────
 function vFixed() {
   const s = st(), A = M.accMap(s), C = M.catMap(s);
-  const groups = { income: [], fixed: [], card: [], saving: [], other: [] };
+  const groups = { income: [], fixed: [], card: [], saving: [], repay: [], other: [] };
   for (const r of s.recurring) {
     const k = M.recurringKey(s, r, A, C);
-    (groups[k === 'repay' ? 'saving' : k === 'borrow' || k === 'living' || !k ? 'other' : k] || groups.other).push(r);
+    (groups[k === 'borrow' || k === 'living' || !k ? 'other' : k] || groups.other).push(r);
   }
   const tot = k => groups[k].filter(r => r.active).reduce((x, r) => x + (Number(r.amount) || 0), 0);
-  const inc = tot('income'), fx = tot('fixed'), cd = tot('card'), sv = tot('saving');
-  const free = inc - fx - cd - sv;
-  const scale = Math.max(inc, fx + cd + sv, 1);
+  const inc = tot('income'), fx = tot('fixed'), cd = tot('card'), sv = tot('saving'), rp = tot('repay');
+  const free = inc - fx - cd - sv - rp;
+  const scale = Math.max(inc, fx + cd + sv + rp, 1);
   const seg = (v, c) => (v > 0 ? `<i style="--c:${c};width:${(v / scale * 100).toFixed(2)}%"></i>` : '');
   const sec = (k, title, hint = '') => {
     const list = groups[k].sort((a, b) => (b.active - a.active) || a.day - b.day);
@@ -363,10 +363,12 @@ function vFixed() {
   <section class="card flowcard">
     <b>매달 고정으로 들어오고 나가는 돈</b>
     <div class="flow-row"><span class="fl">수입</span><div class="sbar">${seg(inc, FLOW.income.c)}</div><b class="pos">${man(inc)}</b></div>
-    <div class="flow-row"><span class="fl">고정 지출</span><div class="sbar">${seg(fx, FLOW.fixed.c)}${seg(cd, FLOW.card.c)}${seg(sv, FLOW.saving.c)}</div><b class="neg">${man(fx + cd + sv)}</b></div>
+    <div class="flow-row"><span class="fl">고정 지출</span><div class="sbar">${seg(fx, FLOW.fixed.c)}${seg(sv, FLOW.saving.c)}${seg(rp, FLOW.repay.c)}${seg(cd, FLOW.card.c)}</div><b class="neg">${man(fx + cd + sv + rp)}</b></div>
     <div class="legend"><div class="lg"><span class="dotc" style="background:${FLOW.fixed.c}"></span><span>고정비</span><b>${won(fx)}</b><small></small></div>
-      <div class="lg"><span class="dotc" style="background:${FLOW.card.c}"></span><span>카드값</span><b>${won(cd)}</b><small></small></div>
-      <div class="lg"><span class="dotc" style="background:${FLOW.saving.c}"></span><span>저축·상환</span><b>${won(sv)}</b><small></small></div></div>
+      <div class="lg"><span class="dotc" style="background:${FLOW.saving.c}"></span><span>저축</span><b>${won(sv)}</b><small></small></div>
+      <div class="lg"><span class="dotc"></span><span><b>고정비 + 저축</b></span><b>${won(fx + sv)}</b><small></small></div>
+      ${rp ? `<div class="lg"><span class="dotc" style="background:${FLOW.repay.c}"></span><span>대출 상환·이자 (따로)</span><b>${won(rp)}</b><small></small></div>` : ''}
+      <div class="lg"><span class="dotc" style="background:${FLOW.card.c}"></span><span>카드값</span><b>${won(cd)}</b><small></small></div></div>
     <div class="left-box"><span class="small">생활비로 쓸 수 있는 돈 (한 달)</span><b class="${signCls(free)}">${won(free)}</b></div>
   </section>
   ${(() => {
@@ -381,8 +383,9 @@ function vFixed() {
   })()}
   ${sec('income', '수입')}
   ${sec('fixed', '고정비')}
+  ${sec('saving', '저축')}
+  ${groups.repay.length ? sec('repay', '대출 상환·이자 (고정비와 따로)') : ''}
   ${sec('card', '카드값', '카드값은 달마다 달라요. 카드사 앱에서 결제 예정 금액이 나오면 눌러서 바꿔 주세요.')}
-  ${sec('saving', '저축·상환')}
   ${sec('other', '기타')}
   <p class="small muted">여기 있는 항목은 그날이 되면 앱을 열 때 자동으로 기록돼요. 금액이 다르게 나갔으면 내역에서 그 기록을 눌러 고치면 돼요.</p>`;
 }
@@ -391,11 +394,12 @@ function fixSheet(r, kind) {
   const s = st(), A = M.accMap(s), C = M.catMap(s);
   const isNew = !r;
   const k0 = r ? M.recurringKey(s, r, A, C) : kind;
-  const k = k0 === 'repay' ? 'saving' : ['income', 'fixed', 'card', 'saving'].includes(k0) ? k0 : 'fixed';
+  const k = k0 === 'repay' ? (r && r.type === 'expense' ? 'fixed' : 'saving') : ['income', 'fixed', 'card', 'saving'].includes(k0) ? k0 : 'fixed';
   r = r || { day: 25, amount: 0, active: true };
   const kinds = { income: '수입', fixed: '고정비', card: '카드값', saving: '저축·상환' };
   const incCats = cats(['income']), fxCats = cats(['fixed']).filter(c => c.sys !== 'cardBill');
   const svAccs = accs(['savings', 'loan']);
+  const incAccs = [mainAcc(), ...accs(['bank', 'cash', 'vault']).filter(a => a.id !== mainAcc()?.id)].filter(Boolean);
   openSheet(`
   <form data-form="fix" class="stack" data-id="${esc(r.id || '')}">
     <div class="sheet-head"><b>${isNew ? '고정 항목 추가' : esc(r.name)}</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
@@ -404,6 +408,7 @@ function fixSheet(r, kind) {
     <div class="amount-row">${money('amount', r.amount, `placeholder="0" class="money big"${isNew ? '' : ' autofocus'}`)}<span>원</span></div>
     <label>매월 며칠<input name="day" inputmode="numeric" value="${esc(r.day)}" required></label>
     <label data-k="income">분류<select name="catIncome">${incCats.map(c => opt(c.id, c.name, r.categoryId)).join('')}</select></label>
+    <label data-k="income">들어오는 곳<select name="incAcc">${incAccs.map(a => opt(a.id, a.name, r.accountId)).join('')}</select></label>
     <label data-k="fixed">분류<select name="catFixed">${fxCats.map(c => opt(c.id, c.name, r.categoryId)).join('')}</select></label>
     <label data-k="saving">어디로<select name="toId">${accOptions(svAccs, r.toAccountId)}</select></label>
     <label class="check"><input type="checkbox" name="active"${r.active ? ' checked' : ''}> 매달 자동 기록</label>
@@ -431,7 +436,7 @@ function saveFix(f, fd) {
   Object.assign(r, { name, amount, day, active: !!fd.get('active') });
   r.accountId = (old && old.accountId) || main?.id;
   delete r.toAccountId; delete r.categoryId;
-  if (kind === 'income') { r.type = 'income'; r.categoryId = fd.get('catIncome'); }
+  if (kind === 'income') { r.type = 'income'; r.categoryId = fd.get('catIncome'); r.accountId = fd.get('incAcc') || r.accountId; }
   else if (kind === 'fixed') { r.type = 'expense'; r.categoryId = fd.get('catFixed'); }
   else if (kind === 'card') { r.type = 'expense'; r.categoryId = (s.categories.find(c => c.sys === 'cardBill') || {}).id; }
   else { r.type = 'transfer'; r.toAccountId = fd.get('toId'); if (!r.toAccountId) return toast('저축 통장을 골라 주세요'); }
