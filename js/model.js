@@ -377,7 +377,7 @@ export function flowKey(st, t, A, C) {
   if (t.type === 'income') return isCard(a) ? null : 'income';
   if (t.type === 'expense') {
     const c = C[t.categoryId];
-    if (c && c.flow) return c.flow;   // 예: 아빠 대출 — 분류는 고정비 그룹이어도 '대출 상환·이자'로 따로 본다
+    if (c && c.flow) return c.flow;   // 분류에 flow가 있으면 그 흐름으로 따로 본다 (예: 가족에게 빌린 돈의 이자·상환)
     if (c && c.sys === 'cardBill') return 'card';
     if (c && c.group === 'fixed') return 'fixed';
     return 'living';
