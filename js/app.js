@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -369,6 +369,16 @@ function vFixed() {
       <div class="lg"><span class="dotc" style="background:${FLOW.saving.c}"></span><span>저축·상환</span><b>${won(sv)}</b><small></small></div></div>
     <div class="left-box"><span class="small">생활비로 쓸 수 있는 돈 (한 달)</span><b class="${signCls(free)}">${won(free)}</b></div>
   </section>
+  ${(() => {
+    const by = {};
+    for (const r of groups.fixed) if (r.active) by[r.categoryId] = (by[r.categoryId] || 0) + (Number(r.amount) || 0);
+    const rows = Object.entries(by).sort((x, y) => y[1] - x[1]);
+    if (!rows.length) return '';
+    const max = rows[0][1] || 1;
+    return `<section class="card"><b>고정비 ${won(fx)}은 이렇게 나뉘어요</b>
+      <div class="hbars">${rows.map(([id, v], i) => `<div class="hb"><span>${esc(C[id] ? C[id].name : '분류 없음')}</span><div class="hbt"><i style="width:${(v / max * 100).toFixed(1)}%;background:${PALETTE[(i + 1) % PALETTE.length]}"></i></div><b>${man(v)}</b></div>`).join('')}</div>
+    </section>`;
+  })()}
   ${sec('income', '수입')}
   ${sec('fixed', '고정비')}
   ${sec('card', '카드값', '카드값은 달마다 달라요. 카드사 앱에서 결제 예정 금액이 나오면 눌러서 바꿔 주세요.')}
