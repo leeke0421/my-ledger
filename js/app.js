@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -305,7 +305,8 @@ function vHome() {
   if (!lb || Date.now() - lb > 7 * 864e5) alerts.push(`<div class="alert">💾 ${lb ? '마지막 백업 후 7일이 지났어요.' : '아직 백업이 없어요.'} <button class="btn small" data-act="backup">지금 백업</button></div>`);
   // 다가오는 2주: 메인 통장에 들어오고 나갈 예정
   const A = M.accMap(s);
-  const up = M.pendingRecurring(s, U.addDays(t, 1), U.addDays(t, 14), t).filter(p => p.r.accountId === main?.id || p.r.toAccountId === main?.id);
+  const up = M.pendingRecurring(s, U.addDays(t, 1), U.addDays(t, 14), t).filter(p => !p.r.manual && (p.r.accountId === main?.id || p.r.toAccountId === main?.id));
+  const toGet = M.pendingRecurring(s, U.addDays(t, -45), U.addDays(t, 14), t).filter(p => p.r.manual);
   let upIn = 0, upOut = 0;
   for (const p of up) { if (p.r.type === 'income' || p.r.toAccountId === main?.id) upIn += p.r.amount; else upOut += p.r.amount; }
   const mb = main ? bal[main.id] || 0 : 0;
@@ -317,6 +318,10 @@ function vHome() {
     <div class="hero-num">${won(mb)}</div>
     ${up.length ? `<div class="small">2주 안에 들어올 돈 +${man(upIn)} · 나갈 돈 −${man(upOut)}<br>→ 그 뒤 예상 잔액 <b>${won(mb + upIn - upOut)}</b></div>` : ''}
   </section>` : ''}
+  ${toGet.length ? `<section class="card"><b>💵 받을 돈</b><div class="uplist">${toGet.map(p => `
+    <div class="get"><span class="small ${p.late ? 'neg' : 'muted'}">${U.mdLabel(p.date)}${p.late ? ' 지남' : ''}</span><span>${esc(p.r.name)}<small class="muted block">${won(p.r.amount)}</small></span>
+      <button class="btn primary small" data-act="receive" data-id="${p.r.id}" data-m="${p.m}">받았어요</button></div>`).join('')}</div>
+    <p class="small muted">받은 날 눌러서 날짜와 금고·통장 나눈 금액을 적어 주세요. 받기 전까지는 '예정'으로 계산돼요.</p></section>` : ''}
   ${monthNav('homeM', vs.homeM)}
   ${flowCard(f, vs.homeM)}
   ${catBars(f)}
@@ -355,7 +360,7 @@ function vFixed() {
     return `<section class="card">
       <div class="row"><b><span class="dotc" style="background:${(FLOW[k] || FLOW.repay).c}"></span> ${title}</b><b>${won(tot(k))}</b></div>
       ${hint ? `<p class="small muted">${hint}</p>` : ''}
-      <div class="fixlist">${list.map(r => `<button class="fx${r.active ? '' : ' off'}" data-act="editFix" data-id="${r.id}"><span class="d">${r.day}일</span><span class="n">${esc(r.name)}${r.active ? '' : ' <em class="tag">꺼짐</em>'}</span><b>${won(r.amount)}</b></button>`).join('') || '<p class="empty small">없어요</p>'}</div>
+      <div class="fixlist">${list.map(r => `<button class="fx${r.active ? '' : ' off'}" data-act="editFix" data-id="${r.id}"><span class="d">${r.day}일</span><span class="n">${esc(r.name)}${r.active ? '' : ' <em class="tag">꺼짐</em>'}${r.manual ? ' <em class="tag">직접 기록</em>' : ''}</span><b>${won(r.amount)}</b></button>`).join('') || '<p class="empty small">없어요</p>'}</div>
       <button class="btn ghost small block" data-act="newFix" data-k="${k}">＋ 추가</button>
     </section>`;
   };
@@ -387,7 +392,7 @@ function vFixed() {
   ${groups.repay.length ? sec('repay', '대출 상환·이자 (고정비와 따로)') : ''}
   ${sec('card', '카드값', '카드값은 달마다 달라요. 카드사 앱에서 결제 예정 금액이 나오면 눌러서 바꿔 주세요.')}
   ${sec('other', '기타')}
-  <p class="small muted">여기 있는 항목은 그날이 되면 앱을 열 때 자동으로 기록돼요. 금액이 다르게 나갔으면 내역에서 그 기록을 눌러 고치면 돼요.</p>`;
+  <p class="small muted">'직접 기록' 항목은 홈의 '받을 돈'에서 받은 날 직접 기록해요. 나머지 항목은 그날이 되면 앱을 열 때 자동으로 기록돼요. 금액이 다르게 나갔으면 내역에서 그 기록을 눌러 고치면 돼요.</p>`;
 }
 
 function fixSheet(r, kind) {
@@ -411,7 +416,9 @@ function fixSheet(r, kind) {
     <label data-k="income">들어오는 곳<select name="incAcc">${incAccs.map(a => opt(a.id, a.name, r.accountId)).join('')}</select></label>
     <label data-k="fixed">분류<select name="catFixed">${fxCats.map(c => opt(c.id, c.name, r.categoryId)).join('')}</select></label>
     <label data-k="saving">어디로<select name="toId">${accOptions(svAccs, r.toAccountId)}</select></label>
-    <label class="check"><input type="checkbox" name="active"${r.active ? ' checked' : ''}> 매달 자동 기록</label>
+    <label class="check"><input type="checkbox" name="active"${r.active ? ' checked' : ''}> 사용 (계획에 넣기)</label>
+    <label class="check"><input type="checkbox" name="manual"${r.manual ? ' checked' : ''}> 자동 기록 안 함 — 받은(낸) 날 내가 직접 기록</label>
+    ${!isNew && r.manual ? `<button type="button" class="btn block" data-act="receive" data-id="${r.id}">이번 달 받았어요 / 냈어요</button>` : ''}
     <div class="sheet-foot">${!isNew ? '<button type="button" class="btn danger" data-act="deleteRec">삭제</button>' : ''}<button class="btn primary big" type="submit">저장</button></div>
   </form>`);
   syncFixSheet();
@@ -434,6 +441,9 @@ function saveFix(f, fd) {
   const r = old || { id: U.uid(), lastGen: null };
   const day = U.clamp(Number(fd.get('day')) || 1, 1, 31);
   Object.assign(r, { name, amount, day, active: !!fd.get('active') });
+  const manual = !!fd.get('manual');
+  if (manual && !r.manual) { const cur = U.ymOf(today()); r.since = U.dateIn(cur, day) >= U.addDays(today(), -7) ? cur : U.addMonths(cur, 1); }
+  r.manual = manual;
   r.accountId = (old && old.accountId) || main?.id;
   delete r.toAccountId; delete r.categoryId;
   if (kind === 'income') { r.type = 'income'; r.categoryId = fd.get('catIncome'); r.accountId = fd.get('incAcc') || r.accountId; }
@@ -443,6 +453,42 @@ function saveFix(f, fd) {
   if (!old || !old.lastGen) r.lastGen = M.initLastGen(r, today());
   if (!old) s.recurring.push(r);
   closeSheet(); commit('저장했어요');
+}
+
+// ── 받았어요: 직접 기록하는 고정 항목 (현금 등) ───────────
+function receiveSheet(r, m) {
+  if (!r) return;
+  const s = st(), t = today();
+  if (!m) { const p = M.pendingRecurring(s, U.addDays(t, -45), U.addDays(t, 45), t).find(x => x.r.id === r.id); m = p ? p.m : U.ymOf(t); }
+  const inc = r.type === 'income';
+  const vault = accs(['vault'])[0];
+  const banks = [mainAcc(), ...accs(['bank', 'cash']).filter(a => a.id !== mainAcc()?.id)].filter(Boolean);
+  openSheet(`
+  <form data-form="receive" class="stack" data-id="${r.id}" data-m="${m}">
+    <div class="sheet-head"><b>${esc(r.name)} ${inc ? '받았어요' : '냈어요'}</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
+    <p class="small muted">${U.ymLabel(m)} ${r.day}일 예정 · ${won(r.amount)}</p>
+    <label>${inc ? '받은 날' : '낸 날'}<input type="date" name="date" value="${t}" required></label>
+    ${inc && vault ? `<label>🔐 ${esc(vault.name)}에 넣은 돈 ${money('toVault', r.amount)}</label>` : ''}
+    <label>🏦 통장에 넣은 돈 ${money('toBank', inc && vault ? 0 : r.amount)}</label>
+    <label>어느 통장<select name="bankId">${banks.map(a => opt(a.id, a.name, r.accountId && banks.some(b => b.id === r.accountId) ? r.accountId : mainAcc()?.id)).join('')}</select></label>
+    <p class="small muted" data-sum></p>
+    <div class="sheet-foot"><button class="btn primary big" type="submit">저장</button></div>
+  </form>`);
+}
+function saveReceive(f, fd) {
+  const s = st();
+  const r = s.recurring.find(x => x.id === f.dataset.id);
+  if (!r) return;
+  const date = fd.get('date');
+  const toVault = U.parseMoney(fd.get('toVault')), toBank = U.parseMoney(fd.get('toBank'));
+  if (!date) return toast('날짜를 골라 주세요');
+  if (!toVault && !toBank) return toast('금액을 입력해 주세요');
+  const vault = accs(['vault'])[0];
+  const base = { createdAt: Date.now(), updatedAt: Date.now(), type: r.type, date, recurringId: r.id, recurMonth: f.dataset.m, memo: r.name };
+  if (r.type === 'transfer') base.toAccountId = r.toAccountId; else base.categoryId = r.categoryId;
+  if (toVault && vault) s.tx.push({ ...base, id: U.uid(), amount: toVault, accountId: vault.id, vaultStatus: 'in', vaultInAt: Date.now(), vaultInBy: 'me', receivedBy: 'me' });
+  if (toBank) s.tx.push({ ...base, id: U.uid(), createdAt: Date.now() + 1, amount: toBank, accountId: fd.get('bankId') });
+  closeSheet(); commit(`${r.name} 기록했어요 (${won(toVault + toBank)})`);
 }
 
 // ── 간단 입력: 금액 · 분류 · 메모 ─────────────────────
@@ -994,6 +1040,7 @@ function applyImport(obj) {
     if (to) rec.toAccountId = to.id;
     if (c) rec.categoryId = c.id;
     if (r.memo) rec.memo = r.memo;
+    if (r.manual) { rec.manual = true; rec.since = r.since || U.ymOf(today()); }
     rec.lastGen = M.initLastGen(rec, today());
     s.recurring.push(rec);
   }
@@ -1387,6 +1434,7 @@ const ACTS = {
   quickType: el => { const f = el.closest('form'); const d = readEntry(f); d.type = el.dataset.t; d.categoryId = ''; $sheet.querySelector('.sheet-panel').innerHTML = quickHtml(d, !!d.id); },
   fullEntry: el => { const d = readEntry(el.closest('form')); openEntry({ type: d.type, amount: d.amount }); },
   newFix: el => fixSheet(null, el.dataset.k),
+  receive: el => receiveSheet(st().recurring.find(r => r.id === el.dataset.id), el.dataset.m),
   editFix: el => fixSheet(st().recurring.find(r => r.id === el.dataset.id)),
   entryType: el => {
     const f = el.closest('form');
@@ -1622,6 +1670,7 @@ const FORMS = {
   },
   entry: f => saveEntry(f),
   fix: (f, fd) => saveFix(f, fd),
+  receive: (f, fd) => saveReceive(f, fd),
   acc: (f, fd) => {
     const s = st();
     const id = f.dataset.id;

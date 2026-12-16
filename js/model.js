@@ -152,7 +152,7 @@ export function runRecurring(st, today) {
   let n = 0;
   const cur = ymOf(today);
   for (const r of st.recurring) {
-    if (!r.active) continue;
+    if (!r.active || r.manual) continue;   // manual: 받은 날 직접 기록 (현금 등)
     if (!r.lastGen) { r.lastGen = initLastGen(r, today); continue; }
     let m = addMonths(r.lastGen, 1);
     let guard = 0;
@@ -395,17 +395,26 @@ export function flowKey(st, t, A, C) {
 export function recurringKey(st, r, A, C) {
   return flowKey(st, { type: r.type, accountId: r.accountId, toAccountId: r.toAccountId, categoryId: r.categoryId }, A, C);
 }
+export const recordedFor = (st, r, m) => st.tx.some(t => !t.deleted && t.recurringId === r.id && (t.recurMonth || ymOf(t.date)) === m);
 // 아직 기록되지 않은 반복 항목: [from, to] 기간 안, 오늘 이후
+// 직접 기록하는 항목(manual)은 날짜가 지나도 받기 전까지 '예정'으로 남는다 (late: 예정일 지남)
 export function pendingRecurring(st, from, to, today) {
   const out = [];
   for (const r of st.recurring) {
     if (!r.active) continue;
     for (let m = ymOf(from); m <= ymOf(to); m = addMonths(m, 1)) {
       const d = dateIn(m, r.day);
-      if (d < from || d > to || d <= today) continue;
+      if (d < from || d > to) continue;
+      if (r.manual) {
+        if (r.since && m < r.since) continue;
+        if (recordedFor(st, r, m)) continue;
+        out.push({ r, date: d, m, late: d <= today });
+        continue;
+      }
+      if (d <= today) continue;
       if (r.lastGen && r.lastGen >= m) continue;
-      if (st.tx.some(t => !t.deleted && t.recurringId === r.id && ymOf(t.date) === m)) continue;
-      out.push({ r, date: d });
+      if (recordedFor(st, r, m)) continue;
+      out.push({ r, date: d, m });
     }
   }
   return out.sort((x, y) => x.date.localeCompare(y.date));

@@ -248,3 +248,5 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); }
 .upday summary { display: grid; grid-template-columns: 80px 1fr auto; gap: 8px; align-items: center; padding: 11px 2px; border-bottom: 1px solid var(--line); cursor: pointer; list-style: none; }
 .upday summary::-webkit-details-marker { display: none; }
 .upday[open] summary { background: #faf9f5; }
+.get { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.block { display: block; }
