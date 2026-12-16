@@ -366,3 +366,68 @@ export function forecast(st, M, today) {
   for (const l of [income, fixed, saving]) l.sort((a, b) => a.date.localeCompare(b.date));
   return { M, income, fixed, saving, cards, plans, tIncome, tFixed, tSaving, tCards, tPlans, free, left: free - tPlans };
 }
+
+// ── 간단 화면: 한 달 돈 흐름 (가계부 한 달 기준, 이미 기록 + 아직 안 온 반복 항목) ──
+// 들어온 돈: income(수입) · borrow(빌린 돈·저축에서 꺼냄)
+// 나간 돈: fixed(고정비) · card(카드값) · living(생활비) · saving(저축) · repay(대출 상환)
+export const FLOW_KEYS = ['income', 'borrow', 'fixed', 'card', 'living', 'saving', 'repay'];
+export function flowKey(st, t, A, C) {
+  const a = A[t.accountId];
+  if (!a) return null;
+  if (t.type === 'income') return isCard(a) ? null : 'income';
+  if (t.type === 'expense') {
+    const c = C[t.categoryId];
+    if (c && c.sys === 'cardBill') return 'card';
+    if (c && c.group === 'fixed') return 'fixed';
+    return 'living';
+  }
+  if (t.type === 'transfer') {
+    const b = A[t.toAccountId];
+    if (!b) return null;
+    if (isCard(b)) return 'card';
+    if (b.type === 'savings') return a.type === 'savings' ? null : 'saving';
+    if (b.type === 'loan') return 'repay';
+    if (a.type === 'loan' || a.type === 'savings') return 'borrow';
+  }
+  return null;
+}
+export function recurringKey(st, r, A, C) {
+  return flowKey(st, { type: r.type, accountId: r.accountId, toAccountId: r.toAccountId, categoryId: r.categoryId }, A, C);
+}
+// 아직 기록되지 않은 반복 항목: [from, to] 기간 안, 오늘 이후
+export function pendingRecurring(st, from, to, today) {
+  const out = [];
+  for (const r of st.recurring) {
+    if (!r.active) continue;
+    for (let m = ymOf(from); m <= ymOf(to); m = addMonths(m, 1)) {
+      const d = dateIn(m, r.day);
+      if (d < from || d > to || d <= today) continue;
+      if (r.lastGen && r.lastGen >= m) continue;
+      if (st.tx.some(t => !t.deleted && t.recurringId === r.id && ymOf(t.date) === m)) continue;
+      out.push({ r, date: d });
+    }
+  }
+  return out.sort((x, y) => x.date.localeCompare(y.date));
+}
+export function monthFlow(st, ym, today) {
+  const sd = monthStart(st);
+  const [from, to] = bookRange(ym, sd);
+  const A = accMap(st), C = catMap(st);
+  const done = {}, plan = {};
+  for (const k of FLOW_KEYS) { done[k] = 0; plan[k] = 0; }
+  const byCat = {};
+  for (const t of live(st)) {
+    if (t.date < from || t.date > to) continue;
+    const k = flowKey(st, t, A, C);
+    if (!k) continue;
+    const amt = Number(t.amount) || 0;
+    done[k] += amt;
+    if (k === 'living' || k === 'fixed') byCat[t.categoryId] = (byCat[t.categoryId] || 0) + amt;
+  }
+  const pending = pendingRecurring(st, from, to, today).map(p => ({ ...p, key: recurringKey(st, p.r, A, C) })).filter(p => p.key);
+  for (const p of pending) plan[p.key] += Number(p.r.amount) || 0;
+  const sum = (o, ks) => ks.reduce((x, k) => x + o[k], 0);
+  const IN = ['income', 'borrow'], OUT = ['fixed', 'card', 'living', 'saving', 'repay'];
+  const inDone = sum(done, IN), inPlan = sum(plan, IN), outDone = sum(done, OUT), outPlan = sum(plan, OUT);
+  return { from, to, done, plan, byCat, pending, inDone, inPlan, outDone, outPlan, left: inDone + inPlan - outDone - outPlan };
+}

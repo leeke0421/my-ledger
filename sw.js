@@ -1,5 +1,5 @@
 // 오프라인 실행용. 새 버전은 사용자가 '업데이트'를 눌러야만 적용된다(자동 적용 안 함).
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const CACHE = 'gagyebu-' + VERSION;
 const FILES = [
   './', './index.html', './manifest.webmanifest', './css/app.css',

@@ -106,6 +106,11 @@ export function migrate(st) {
   st.merchantMap = st.merchantMap || {};
   st.recurring = st.recurring || [];
   st.imports = st.imports || [];
+  // 카드값(통장에서 한 번에 나가는 카드 결제액) 분류 — 간단 화면에서 따로 모아 보여준다
+  let cb = st.categories.find(c => c.sys === 'cardBill') || st.categories.find(c => /^카드값/.test(c.name));
+  if (!cb) { cb = { id: uid(), name: '카드값', group: 'fixed', wallet: 'shared', allowanceMode: 'include', taxTag: '', archived: false, order: st.categories.length }; st.categories.push(cb); }
+  cb.sys = 'cardBill';
+  if (cb.name === '카드값(지난달 사용분)') cb.name = '카드값';
   st.schema = SCHEMA;
   return st;
 }
