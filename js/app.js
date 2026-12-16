@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -89,7 +89,9 @@ const dot = c => `<span class="dot" style="background:${esc(c || '#999')}"></spa
 const money = (name, v, extra = '') => `<input name="${name}" class="money" inputmode="numeric" autocomplete="off" data-money value="${U.fmtInput(v)}" ${extra}>`;
 const opt = (v, label, sel) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(label)}</option>`;
 const accOptions = (list, sel, empty) => (empty ? opt('', empty, sel) : '') + list.map(a => opt(a.id, `${a.name} · ${TYPE_LABEL[a.type]}`, sel)).join('');
-const monthNav = (key, ym) => `<div class="monthnav"><button class="btn ghost" data-act="mnav" data-k="${key}" data-d="-1" aria-label="이전 달">◀</button><b>${U.ymLabel(ym)}</b><button class="btn ghost" data-act="mnav" data-k="${key}" data-d="1" aria-label="다음 달">▶</button></div>`;
+const curBook = () => M.bookYm(today(), M.monthStart(st()));
+const rangeLabel = ym => { const sd = M.monthStart(st()); if (sd <= 1) return ''; const [a, b] = M.bookRange(ym, sd); return ` <small class="muted">${U.mdLabel(a)}~${U.mdLabel(b)}</small>`; };
+const monthNav = (key, ym) => `<div class="monthnav"><button class="btn ghost" data-act="mnav" data-k="${key}" data-d="-1" aria-label="이전 달">◀</button><b>${U.ymLabel(ym)}${rangeLabel(ym)}</b><button class="btn ghost" data-act="mnav" data-k="${key}" data-d="1" aria-label="다음 달">▶</button></div>`;
 const signCls = n => (n < 0 ? 'neg' : 'pos');
 
 // ── 시작 ─────────────────────────────────────────
@@ -251,10 +253,11 @@ function render() {
 
 // ── 홈 ────────────────────────────────────────────
 function vHome() {
-  const s = st(), t = today(), ym = U.ymOf(t);
+  const s = st(), t = today(), ym = U.ymOf(t), bym = curBook();
   const { bal, pending } = M.balances(s);
   const u = M.usable(s, bal);
-  const ms = M.monthSummary(s, ym);
+  const ms = M.monthSummary(s, bym);
+  const main = s.accounts.find(a => a.id === s.settings.mainAccountId && !a.archived);
   const alerts = [];
   for (const c of accs(['credit', 'hybrid'])) {
     for (const b of M.cardBills(s, c, t)) {
@@ -274,13 +277,27 @@ function vHome() {
 
   return `
   ${alerts.join('')}
-  <section class="hero">
+  ${main ? (() => {
+    const mb = bal[main.id] || 0;
+    let other = 0, cashv = 0;
+    for (const a of s.accounts) {
+      if (a.archived || a.id === main.id) continue;
+      if (a.type === 'bank') other += bal[a.id] || 0;
+      if (a.type === 'cash' || a.type === 'vault') cashv += bal[a.id] || 0;
+    }
+    return `<section class="hero">
+    <div class="muted">${esc(main.name)} 남은 돈</div>
+    <div class="hero-num ${signCls(mb)}">${won(mb)}</div>
+    <div class="muted small">카드 갚을 돈 ${man(u.debt)} · 빼고 나면 ${man(mb - u.debt)}</div>
+    <div class="muted small">다른 통장 ${man(other)}${cashv ? ` · 현금·금고 ${man(cashv)}` : ''}</div>
+  </section>`;
+  })() : `<section class="hero">
     <div class="muted">실제로 쓸 수 있는 돈</div>
     <div class="hero-num ${signCls(u.value)}">${won(u.value)}</div>
     <div class="muted small">통장·현금·금고 ${man(u.cashSide)} − 카드 갚을 돈 ${man(u.debt)}</div>
-  </section>
+  </section>`}
   <section class="grid3">
-    <a class="tile" href="#report"><span>이번 달 지출</span><b>${man(ms.expense)}</b><small>공동 ${man(ms.shared)} · 개인 ${man(ms.expense - ms.shared)}</small></a>
+    <a class="tile" href="#report"><span>${U.mLabel(bym)} 지출</span><b>${man(ms.expense)}</b><small>공동 ${man(ms.shared)} · 개인 ${man(ms.expense - ms.shared)}</small></a>
     <a class="tile" href="#cards"><span>카드 결제 예정</span><b>${man(nextDue)}</b><small>45일 안에 나갈 카드값</small></a>
     <a class="tile" href="#plan"><span>${U.mLabel(next.M)} 유동 가능액</span><b class="${signCls(next.free)}">${hasRecIncome ? man(next.free) : '—'}</b><small>${hasRecIncome ? '고정비·저축·카드값 뺀 돈' : '반복 수입을 등록하면 계산돼요'}</small></a>
   </section>
@@ -377,8 +394,9 @@ function vCards() {
 // ── 내역 ──────────────────────────────────────────
 function vTx() {
   const s = st();
-  vs.txMonth = vs.txMonth || U.ymOf(today());
-  const list = M.live(s).filter(x => x.date.startsWith(vs.txMonth)
+  vs.txMonth = vs.txMonth || curBook();
+  const sd = M.monthStart(s);
+  const list = M.live(s).filter(x => M.bookYm(x.date, sd) === vs.txMonth
     && (!vs.txAcc || x.accountId === vs.txAcc || x.toAccountId === vs.txAcc)
     && (!vs.txCat || x.categoryId === vs.txCat))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
@@ -563,7 +581,7 @@ function vVault() {
 // ── 월간 리포트 ─────────────────────────────────────
 function vReport() {
   const s = st();
-  vs.repMonth = vs.repMonth || U.ymOf(today());
+  vs.repMonth = vs.repMonth || curBook();
   const ms = M.monthSummary(s, vs.repMonth);
   const groups = ['fixed', 'living', 'personal'];
   const C = M.catMap(s);
@@ -661,6 +679,7 @@ function vSettings() {
     <div class="kv"><span>빠른 잠금해제 PIN</span><b>${pinOn ? '사용 중' : '꺼짐'}</b></div>
     <p class="small muted">PIN은 편의 기능이에요. 7일마다 한 번은 비밀번호로 열어야 하고, 5번 틀리면 PIN이 꺼져요. 휴대폰 화면 잠금과 함께 쓰세요.</p>
     <div class="btnrow">${pinOn ? '<button class="btn" data-act="pinOff">PIN 끄기</button>' : ''}<button class="btn" data-act="pinSet">${pinOn ? 'PIN 바꾸기' : 'PIN 설정'}</button></div>
+    <label>가계부 한 달 시작일 <select data-setting="monthStart">${[1, 5, 10, 15, 20, 21, 25].map(d => opt(d, d === 1 ? '매달 1일 (달력 그대로)' : `매달 ${d}일 (월급날 기준)`, set.monthStart || 1)).join('')}</select></label>
     <label>자동 잠금 <select data-setting="autoLockMin">${[1, 3, 5, 10, 30].map(m => opt(m, `앱을 벗어나고 ${m}분 뒤`, set.autoLockMin)).join('')}</select></label>
     <button class="btn" data-act="pwChange">비밀번호 바꾸기</button>
     <p class="small muted">비밀번호를 잊으면 잠금 화면의 '비밀번호를 잊었어요'에서 <b>복구 코드</b>로 새 비밀번호를 만들 수 있어요. 복구 코드는 바뀌지 않아요.</p>
@@ -704,22 +723,27 @@ function importPreview(obj) {
   const s = st();
   if ((s.imports || []).some(i => i.key === obj.importKey)) return toast('이미 가져온 파일이에요');
   importFile = obj;
+  const replaced = (s.imports || []).filter(i => (obj.replaces || []).includes(i.key));
   let inc = 0, exp = 0, trf = 0;
   for (const t of obj.tx) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; else trf += t.amount; }
-  const newAcc = (obj.accounts || []).filter(a => !s.accounts.some(x => x.name === a.name));
+  const renamedTo = new Set((obj.renameAccounts || []).filter(r => s.accounts.some(x => x.name === r.from)).map(r => r.to));
+  const newAcc = (obj.accounts || []).filter(a => !s.accounts.some(x => x.name === a.name) && !renamedTo.has(a.name));
+  const renames = (obj.renameAccounts || []).filter(r => s.accounts.some(x => x.name === r.from) && !s.accounts.some(x => x.name === r.to));
   const newCat = (obj.categories || []).filter(c => !s.categories.some(x => x.name === c.name));
-  const touched = (obj.expect || []).map(e => {
-    const a = s.accounts.find(x => x.name === e.account);
+  const touched = replaced.length ? '' : (obj.expect || []).map(e => {
+    const a = s.accounts.find(x => x.name === e.account) || s.accounts.find(x => (obj.renameAccounts || []).some(r => r.to === e.account && r.from === x.name));
     const used = a && (Number(a.initial) || M.live(s).some(t => t.accountId === a.id || t.toAccountId === a.id));
     return used ? `<p class="small neg">⚠️ '${esc(e.account)}'에 이미 기록이 있어요. 가져온 뒤 잔액은 기존 기록까지 더해져요.</p>` : '';
   }).join('');
   openSheet(`<div class="stack">
     <div class="sheet-head"><b>가져오기 확인</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
     <b>${esc(obj.title || '')}</b>
+    ${replaced.map(i => `<p class="small">♻️ 먼저 넣었던 '${esc(i.title)}' ${i.count}건은 지우고 새로 넣어요.</p>`).join('')}
     <div class="kv"><span>거래</span><b>${obj.tx.length}건</b></div>
     <div class="kv"><span>수입</span><b class="pos">${won(inc)}</b></div>
     <div class="kv"><span>지출</span><b class="neg">${won(exp)}</b></div>
     <div class="kv"><span>이체 (저축·카드값 등)</span><b>${won(trf)}</b></div>
+    ${renames.length ? `<div class="small muted">이름 바꿀 계정: ${renames.map(r => `${esc(r.from)} → ${esc(r.to)}`).join(', ')}</div>` : ''}
     ${newAcc.length ? `<div class="small muted">새로 만들 계정: ${newAcc.map(a => esc(a.name)).join(', ')}</div>` : ''}
     ${newCat.length ? `<div class="small muted">새로 만들 분류: ${newCat.map(c => esc(c.name)).join(', ')}</div>` : ''}
     ${(obj.expect || []).map(e => `<div class="kv"><span>가져온 뒤 ${esc(e.account)} 잔액 (${esc(e.label || '')})</span><b>${won(e.balance)}</b></div>`).join('')}
@@ -732,6 +756,14 @@ function applyImport(obj) {
   const s = st();
   const findAcc = n => s.accounts.find(a => a.name === n);
   const findCat = n => s.categories.find(c => c.name === n);
+  for (const key of obj.replaces || []) {
+    if (!s.imports.some(i => i.key === key)) continue;
+    s.tx = s.tx.filter(t => !(t.importKey && t.importKey.startsWith(key + ':')));
+    s.imports = s.imports.filter(i => i.key !== key);
+  }
+  for (const r of obj.renameAccounts || []) {
+    if (!findAcc(r.to)) { const a = findAcc(r.from); if (a) a.name = r.to; }
+  }
   for (const r of obj.renameCategories || []) {
     if (!findCat(r.to)) { const c = findCat(r.from); if (c) c.name = r.to; }
   }
@@ -739,9 +771,13 @@ function applyImport(obj) {
     if (!findCat(c.name)) s.categories.push({ id: U.uid(), wallet: 'shared', allowanceMode: 'include', taxTag: '', archived: false, order: s.categories.length, ...c });
   }
   for (const spec of obj.accounts || []) {
-    const { payAccount, linkedAccount, ...a } = spec;
+    const { payAccount, linkedAccount, update, ...a } = spec;
     let x = findAcc(a.name);
-    if (!x) {
+    if (x && update) {
+      const { initial, ...props } = a;
+      Object.assign(x, props, { archived: false });
+      if (initial) x.initial = Number(initial);
+    } else if (!x) {
       x = { id: U.uid(), wallet: 'me', initial: 0, archived: false, color: PALETTE[s.accounts.length % PALETTE.length], order: s.accounts.length, ...a };
       if (M.isCard(x)) Object.assign(x, { cycleStart: 1, cycleOffset: 1, payDay: 14, budget: 0, smsKey: '', ...a });
       s.accounts.push(x);
@@ -771,10 +807,30 @@ function applyImport(obj) {
     s.tx.push(t);
     n++;
   }
+  for (const r of obj.recurring || []) {
+    const a = findAcc(r.account), to = r.to ? findAcc(r.to) : null, c = r.category ? findCat(r.category) : null;
+    if (!a || (r.type === 'transfer' ? !to : !c)) { skipped.push('반복: ' + r.name); continue; }
+    if (s.recurring.some(x => x.name === r.name)) continue;
+    const rec = { id: U.uid(), name: r.name, type: r.type, amount: Number(r.amount), day: Number(r.day), accountId: a.id, active: true, lastGen: null };
+    if (to) rec.toAccountId = to.id;
+    if (c) rec.categoryId = c.id;
+    if (r.memo) rec.memo = r.memo;
+    rec.lastGen = M.initLastGen(rec, today());
+    s.recurring.push(rec);
+  }
+  if (obj.settings) {
+    if (obj.settings.monthStart) s.settings.monthStart = Number(obj.settings.monthStart);
+    if (obj.settings.mainAccount && findAcc(obj.settings.mainAccount)) s.settings.mainAccountId = findAcc(obj.settings.mainAccount).id;
+  }
+  const usedCat = new Set(M.live(s).map(t => t.categoryId));
+  for (const name of obj.archiveCategoriesIfUnused || []) {
+    const c = findCat(name);
+    if (c && !usedCat.has(c.id) && !s.recurring.some(r => r.categoryId === c.id)) c.archived = true;
+  }
   for (const name of obj.archiveIfUnused || []) {
     const a = findAcc(name);
     if (a && !Number(a.initial) && !M.live(s).some(t => t.accountId === a.id || t.toAccountId === a.id)
-      && !s.accounts.some(x => x.payAccountId === a.id || x.linkedAccountId === a.id)) a.archived = true;
+      && !s.accounts.some(x => !x.archived && (x.payAccountId === a.id || x.linkedAccountId === a.id))) a.archived = true;
   }
   s.imports.push({ key: obj.importKey, title: obj.title || '가져오기', at: Date.now(), count: n });
   return { n, skipped };
@@ -960,6 +1016,7 @@ function accSheet(a) {
   const hasTx = !isNew && M.live(s).some(x => x.accountId === a.id || x.toAccountId === a.id);
   const tp = a.type;
   const initLabel = { credit: '지금 안 낸 카드값', hybrid: '지금 안 낸 카드값 (신용분)', loan: '지금 남은 대출 원금' }[tp] || '지금 잔액';
+  const nowBal = isNew ? (a.initial || 0) : (M.balances(s).bal[a.id] || 0);
   openSheet(`
   <form data-form="acc" class="stack" data-id="${esc(a.id || '')}">
     <div class="sheet-head"><b>${isNew ? '계정 추가' : '계정 수정'}</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
@@ -967,7 +1024,8 @@ function accSheet(a) {
     <label>종류<select name="type" data-acctype>${TYPE_ORDER.map(k => opt(k, TYPE_LABEL[k], tp)).join('')}</select></label>
     <label>누구 것 <select name="wallet">${opt('me', '개인 (나)', a.wallet)}${opt('shared', '공동 (부부)', a.wallet)}</select></label>
     <div class="field"><div class="lbl">색상</div><div class="chips">${PALETTE.map(c => `<label class="chip color"><input type="radio" name="color" value="${c}"${c === a.color ? ' checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></div>
-    <label>${initLabel} <small class="muted">(앱을 쓰기 시작한 날 기준)</small>${money('initial', a.initial)}</label>
+    <label>${initLabel} <small class="muted">(은행·카드 앱에 지금 보이는 금액. 고치면 앱 잔액이 이 금액으로 맞춰져요)</small>${money('nowBal', nowBal)}</label>
+    <div data-for="bank"><label class="check"><input type="checkbox" name="isMain"${s.settings.mainAccountId && s.settings.mainAccountId === a.id ? ' checked' : ''}> 메인 통장 (홈에 이 통장 잔액을 크게 보여줘요)</label></div>
     <div data-for="hybrid"><label>체크 결제 시 빠져나가는 통장<select name="linkedAccountId">${accOptions(banks, a.linkedAccountId, '선택')}</select></label></div>
     <div data-for="card">
       <label>카드값 출금 통장<select name="payAccountId">${accOptions(banks, a.payAccountId, '선택')}</select></label>
@@ -1006,6 +1064,7 @@ function syncAccSheet() {
   f.querySelector('[data-for="hybrid"]').hidden = tp !== 'hybrid';
   f.querySelector('[data-for="card"]').hidden = !(tp === 'credit' || tp === 'hybrid');
   f.querySelector('[data-for="savings"]').hidden = tp !== 'savings';
+  f.querySelector('[data-for="bank"]').hidden = tp !== 'bank';
   f.querySelector('[data-for="loan"]').hidden = tp !== 'loan';
 }
 
@@ -1384,12 +1443,15 @@ const FORMS = {
     const id = f.dataset.id;
     const name = String(fd.get('name') || '').trim();
     if (!name) return toast('이름을 입력해 주세요');
-    const a = id ? s.accounts.find(x => x.id === id) : { id: U.uid(), order: s.accounts.length };
+    const a = id ? s.accounts.find(x => x.id === id) : { id: U.uid(), order: s.accounts.length, initial: 0 };
     const type = fd.get('type');
+    const flow = id ? (M.balances(s).bal[a.id] || 0) - (Number(a.initial) || 0) : 0;
     Object.assign(a, {
-      name, type, wallet: fd.get('wallet'), color: fd.get('color') || a.color || PALETTE[0], initial: U.parseMoney(fd.get('initial')),
+      name, type, wallet: fd.get('wallet'), color: fd.get('color') || a.color || PALETTE[0], initial: U.parseMoney(fd.get('nowBal')) - flow,
       archived: !!fd.get('archived'),
     });
+    if (type === 'bank' && fd.get('isMain')) s.settings.mainAccountId = a.id;
+    else if (s.settings.mainAccountId === a.id) s.settings.mainAccountId = null;
     if (type === 'hybrid') a.linkedAccountId = fd.get('linkedAccountId');
     if (type === 'credit' || type === 'hybrid') {
       Object.assign(a, {

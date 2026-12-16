@@ -173,14 +173,23 @@ export function isSharedTx(t, c) {
   if (t.shared === false) return false;
   return !!c && c.wallet === 'shared';
 }
+// 가계부 한 달: 시작일(sd)이 25면 11/25~12/24가 '12월'
+export const bookYm = (date, sd = 1) => (sd > 1 && dayOf(date) >= sd ? addMonths(ymOf(date), 1) : ymOf(date));
+export function bookRange(ym, sd = 1) {
+  if (sd <= 1) return [`${ym}-01`, dateIn(ym, 31)];
+  const p = addMonths(ym, -1);
+  return [dateIn(p, sd), dateIn(ym, sd - 1)];
+}
+export const monthStart = st => Number(st.settings && st.settings.monthStart) || 1;
+
 export function monthSummary(st, ym) {
-  const A = accMap(st), C = catMap(st);
+  const A = accMap(st), C = catMap(st), sd = monthStart(st);
   const byCat = {}, incomeByCat = {};
   let expense = 0, income = 0, saving = 0, shared = 0, moving = 0;
   const group = { fixed: 0, living: 0, personal: 0, etc: 0 };
   const allowance = { include: 0, separate: {}, hidden: 0 };
   for (const t of live(st)) {
-    if (!t.date.startsWith(ym)) continue;
+    if (bookYm(t.date, sd) !== ym) continue;
     const amt = Number(t.amount) || 0;
     if (t.type === 'expense') {
       expense += amt;
