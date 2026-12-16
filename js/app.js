@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -255,10 +255,27 @@ function render() {
 // ── 홈: 한눈에 보는 한 달 ─────────────────────────────
 const FLOW = {
   income: { t: '수입', c: '#2f6f62' }, borrow: { t: '빌린 돈·꺼낸 돈', c: '#7fb3a5' },
-  fixed: { t: '고정비', c: '#3b6fb6' }, card: { t: '카드값', c: '#d1782e' }, living: { t: '생활비', c: '#c2465b' },
+  fixed: { t: '고정비', c: '#3b6fb6' }, fund: { t: '모으는 돈', c: '#e07aa0' }, card: { t: '카드값', c: '#d1782e' }, living: { t: '생활비', c: '#c2465b' },
   saving: { t: '저축', c: '#8a5cc2' }, repay: { t: '대출 상환·이자', c: '#5c6b7a' },
 };
-const IN_KEYS = ['income', 'borrow'], OUT_KEYS = ['fixed', 'card', 'living', 'saving', 'repay'];
+const IN_KEYS = ['income', 'borrow'], OUT_KEYS = ['fixed', 'fund', 'card', 'living', 'saving', 'repay'];
+// 모으는 돈 카드: 모은 돈 · 이번 달 쓴 돈
+function fundCards(compact) {
+  const s = st(), t = today(), C = M.catMap(s);
+  const funds = s.recurring.filter(r => r.type === 'fund' && r.active);
+  if (!funds.length) return '';
+  return funds.map(r => {
+    const f = M.fundStatus(s, r, t);
+    const pct = r.amount ? f.monthSpent / r.amount * 100 : 0;
+    return `<section class="card fund"><div class="row"><b>💄 ${esc(r.name)}</b><button class="btn link small" data-act="editFix" data-id="${r.id}">매달 ${man(r.amount)}</button></div>
+      ${f.months ? `<div class="fund-num"><span class="small muted">지금 쓸 수 있는 모은 돈</span><b class="${signCls(f.balance)}">${won(f.balance)}</b></div>
+      <div class="row small"><span>이번 달 쓴 돈 ${won(f.monthSpent)}</span><span class="muted">${f.months}달 모음 ${man(f.saved)} − 쓴 돈 ${man(f.spent)}</span></div>
+      ${bar(pct, pct > 100 ? 'over' : '')}
+      ${f.balance < 0 ? '<p class="small neg">모은 돈보다 더 썼어요. 다음 달들에 나눠 채워져요.</p>' : ''}` : `<p class="small muted">${U.mLabel(r.since)}부터 모으기 시작해요.</p>`}
+      ${compact ? '' : `<p class="small muted">분류: ${(r.categoryIds || []).map(id => esc(C[id]?.name || '')).join(', ')}</p>`}
+    </section>`;
+  }).join('');
+}
 const mainAcc = () => { const s = st(); return s.accounts.find(a => a.id === s.settings.mainAccountId && !a.archived) || accs(['bank'])[0]; };
 
 // 막대 하나: 항목별 색 조각(예정분은 빗금)
@@ -322,6 +339,7 @@ function vHome() {
     <div class="get"><span class="small ${p.late ? 'neg' : 'muted'}">${U.mdLabel(p.date)}${p.late ? ' 지남' : ''}</span><span>${esc(p.r.name)}<small class="muted block">${won(p.r.amount)}</small></span>
       <button class="btn primary small" data-act="receive" data-id="${p.r.id}" data-m="${p.m}">받았어요</button></div>`).join('')}</div>
     <p class="small muted">받은 날 눌러서 날짜와 금고·통장 나눈 금액을 적어 주세요. 받기 전까지는 '예정'으로 계산돼요.</p></section>` : ''}
+  ${fundCards(true)}
   ${monthNav('homeM', vs.homeM)}
   ${flowCard(f, vs.homeM)}
   ${catBars(f)}
@@ -344,15 +362,15 @@ function upByDate(up, main) {
 // ── 고정비: 매달 반복되는 수입·지출 ───────────────────
 function vFixed() {
   const s = st(), A = M.accMap(s), C = M.catMap(s);
-  const groups = { income: [], fixed: [], card: [], saving: [], repay: [], other: [] };
+  const groups = { income: [], fixed: [], fund: [], card: [], saving: [], repay: [], other: [] };
   for (const r of s.recurring) {
     const k = M.recurringKey(s, r, A, C);
     (groups[k === 'borrow' || k === 'living' || !k ? 'other' : k] || groups.other).push(r);
   }
   const tot = k => groups[k].filter(r => r.active).reduce((x, r) => x + (Number(r.amount) || 0), 0);
-  const inc = tot('income'), fx = tot('fixed'), cd = tot('card'), sv = tot('saving'), rp = tot('repay');
-  const free = inc - fx - cd - sv - rp;
-  const scale = Math.max(inc, fx + cd + sv + rp, 1);
+  const inc = tot('income'), fx = tot('fixed'), fd = tot('fund'), cd = tot('card'), sv = tot('saving'), rp = tot('repay');
+  const free = inc - fx - fd - cd - sv - rp;
+  const scale = Math.max(inc, fx + fd + cd + sv + rp, 1);
   const seg = (v, c) => (v > 0 ? `<i style="--c:${c};width:${(v / scale * 100).toFixed(2)}%"></i>` : '');
   const sec = (k, title, hint = '') => {
     const list = groups[k].sort((a, b) => (b.active - a.active) || a.day - b.day);
@@ -368,10 +386,11 @@ function vFixed() {
   <section class="card flowcard">
     <b>매달 고정으로 들어오고 나가는 돈</b>
     <div class="flow-row"><span class="fl">수입</span><div class="sbar">${seg(inc, FLOW.income.c)}</div><b class="pos">${man(inc)}</b></div>
-    <div class="flow-row"><span class="fl">고정 지출</span><div class="sbar">${seg(fx, FLOW.fixed.c)}${seg(sv, FLOW.saving.c)}${seg(rp, FLOW.repay.c)}${seg(cd, FLOW.card.c)}</div><b class="neg">${man(fx + cd + sv + rp)}</b></div>
+    <div class="flow-row"><span class="fl">고정 지출</span><div class="sbar">${seg(fx, FLOW.fixed.c)}${seg(fd, FLOW.fund.c)}${seg(sv, FLOW.saving.c)}${seg(rp, FLOW.repay.c)}${seg(cd, FLOW.card.c)}</div><b class="neg">${man(fx + fd + cd + sv + rp)}</b></div>
     <div class="legend"><div class="lg"><span class="dotc" style="background:${FLOW.fixed.c}"></span><span>고정비</span><b>${won(fx)}</b><small></small></div>
       <div class="lg"><span class="dotc" style="background:${FLOW.saving.c}"></span><span>저축</span><b>${won(sv)}</b><small></small></div>
-      <div class="lg"><span class="dotc"></span><span><b>고정비 + 저축</b></span><b>${won(fx + sv)}</b><small></small></div>
+      ${fd ? `<div class="lg"><span class="dotc" style="background:${FLOW.fund.c}"></span><span>모으는 돈 (뷰티 등)</span><b>${won(fd)}</b><small></small></div>` : ''}
+      <div class="lg"><span class="dotc"></span><span><b>고정비 + 저축${fd ? ' + 모으는 돈' : ''}</b></span><b>${won(fx + sv + fd)}</b><small></small></div>
       ${rp ? `<div class="lg"><span class="dotc" style="background:${FLOW.repay.c}"></span><span>대출 상환·이자 (따로)</span><b>${won(rp)}</b><small></small></div>` : ''}
       <div class="lg"><span class="dotc" style="background:${FLOW.card.c}"></span><span>카드값</span><b>${won(cd)}</b><small></small></div></div>
     <div class="left-box"><span class="small">생활비로 쓸 수 있는 돈 (한 달)</span><b class="${signCls(free)}">${won(free)}</b></div>
@@ -388,6 +407,8 @@ function vFixed() {
   })()}
   ${sec('income', '수입')}
   ${sec('fixed', '고정비')}
+  ${sec('fund', '모으는 돈', '매달 정한 만큼 고정비로 떼어 두고, 그 분류로 쓴 돈은 모은 돈에서 빠져요. 안 쓴 달은 쌓여요.')}
+  ${fundCards(false)}
   ${sec('saving', '저축')}
   ${groups.repay.length ? sec('repay', '대출 상환·이자 (고정비와 따로)') : ''}
   ${sec('card', '카드값', '카드값은 달마다 달라요. 카드사 앱에서 결제 예정 금액이 나오면 눌러서 바꿔 주세요.')}
@@ -399,9 +420,10 @@ function fixSheet(r, kind) {
   const s = st(), A = M.accMap(s), C = M.catMap(s);
   const isNew = !r;
   const k0 = r ? M.recurringKey(s, r, A, C) : kind;
-  const k = k0 === 'repay' ? (r && r.type === 'expense' ? 'fixed' : 'saving') : ['income', 'fixed', 'card', 'saving'].includes(k0) ? k0 : 'fixed';
+  const k = k0 === 'repay' ? (r && r.type === 'expense' ? 'fixed' : 'saving') : ['income', 'fixed', 'fund', 'card', 'saving'].includes(k0) ? k0 : 'fixed';
   r = r || { day: 25, amount: 0, active: true };
-  const kinds = { income: '수입', fixed: '고정비', card: '카드값', saving: '저축·상환' };
+  const kinds = { income: '수입', fixed: '고정비', fund: '모으는 돈', card: '카드값', saving: '저축·상환' };
+  const fundCats = cats(['personal', 'living']);
   const incCats = cats(['income']), fxCats = cats(['fixed']).filter(c => c.sys !== 'cardBill');
   const svAccs = accs(['savings', 'loan']);
   const incAccs = [mainAcc(), ...accs(['bank', 'cash', 'vault']).filter(a => a.id !== mainAcc()?.id)].filter(Boolean);
@@ -415,6 +437,7 @@ function fixSheet(r, kind) {
     <label data-k="income">분류<select name="catIncome">${incCats.map(c => opt(c.id, c.name, r.categoryId)).join('')}</select></label>
     <label data-k="income">들어오는 곳<select name="incAcc">${incAccs.map(a => opt(a.id, a.name, r.accountId)).join('')}</select></label>
     <label data-k="fixed">분류<select name="catFixed">${fxCats.map(c => opt(c.id, c.name, r.categoryId)).join('')}</select></label>
+    <label data-k="fund">어느 분류로 쓸 때 여기서 빠질까<select name="catFund">${fundCats.map(c => opt(c.id, c.name, (r.categoryIds || [])[0])).join('')}</select></label>
     <label data-k="saving">어디로<select name="toId">${accOptions(svAccs, r.toAccountId)}</select></label>
     <label class="check"><input type="checkbox" name="active"${r.active ? ' checked' : ''}> 사용 (계획에 넣기)</label>
     <label class="check"><input type="checkbox" name="manual"${r.manual ? ' checked' : ''}> 자동 기록 안 함 — 받은(낸) 날 내가 직접 기록</label>
@@ -445,9 +468,10 @@ function saveFix(f, fd) {
   if (manual && !r.manual) { const cur = U.ymOf(today()); r.since = U.dateIn(cur, day) >= U.addDays(today(), -7) ? cur : U.addMonths(cur, 1); }
   r.manual = manual;
   r.accountId = (old && old.accountId) || main?.id;
-  delete r.toAccountId; delete r.categoryId;
+  delete r.toAccountId; delete r.categoryId; if (kind !== 'fund') delete r.categoryIds;
   if (kind === 'income') { r.type = 'income'; r.categoryId = fd.get('catIncome'); r.accountId = fd.get('incAcc') || r.accountId; }
   else if (kind === 'fixed') { r.type = 'expense'; r.categoryId = fd.get('catFixed'); }
+  else if (kind === 'fund') { r.type = 'fund'; r.categoryIds = [fd.get('catFund')]; if (!r.since) r.since = curBook(); }
   else if (kind === 'card') { r.type = 'expense'; r.categoryId = (s.categories.find(c => c.sys === 'cardBill') || {}).id; }
   else { r.type = 'transfer'; r.toAccountId = fd.get('toId'); if (!r.toAccountId) return toast('저축 통장을 골라 주세요'); }
   if (!old || !old.lastGen) r.lastGen = M.initLastGen(r, today());
@@ -500,7 +524,8 @@ function quickHtml(d, editing) {
   const pool = type === 'expense' ? [...cats(['living', 'personal']), ...cats(['fixed']).filter(c => c.sys !== 'cardBill')] : cats(['income']);
   const since = U.addDays(today(), -90), cnt = {};
   for (const t of M.live(st())) if (t.date >= since && t.type === type) cnt[t.categoryId] = (cnt[t.categoryId] || 0) + 1;
-  const ranked = [...pool].sort((a, b) => (a.group === 'fixed') - (b.group === 'fixed') || (cnt[b.id] || 0) - (cnt[a.id] || 0) || a.order - b.order);
+  const pinned = new Set(st().recurring.filter(r => r.type === 'fund' && r.active).flatMap(r => r.categoryIds || []));   // 모으는 돈 분류는 늘 앞에
+  const ranked = [...pool].sort((a, b) => pinned.has(b.id) - pinned.has(a.id) || (a.group === 'fixed') - (b.group === 'fixed') || (cnt[b.id] || 0) - (cnt[a.id] || 0) || a.order - b.order);
   const main1 = ranked.slice(0, 8), more = ranked.slice(8);
   if (d.categoryId && more.some(c => c.id === d.categoryId)) { main1.push(more.find(c => c.id === d.categoryId)); more.splice(more.findIndex(c => c.id === d.categoryId), 1); }
   const moreSel = false;
@@ -1041,6 +1066,7 @@ function applyImport(obj) {
     if (c) rec.categoryId = c.id;
     if (r.memo) rec.memo = r.memo;
     if (r.manual) { rec.manual = true; rec.since = r.since || U.ymOf(today()); }
+    if (r.type === 'fund') { rec.categoryIds = [c.id]; delete rec.categoryId; rec.since = r.since || curBook(); }
     rec.lastGen = M.initLastGen(rec, today());
     s.recurring.push(rec);
   }

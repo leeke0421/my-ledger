@@ -250,3 +250,6 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); }
 .upday[open] summary { background: #faf9f5; }
 .get { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); }
 .block { display: block; }
+.fund .fund-num { display: flex; flex-direction: column; margin: 6px 0; }
+.fund .fund-num b { font-size: 24px; }
+.bar.over i { background: var(--neg, #c2465b); }

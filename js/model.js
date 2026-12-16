@@ -152,7 +152,7 @@ export function runRecurring(st, today) {
   let n = 0;
   const cur = ymOf(today);
   for (const r of st.recurring) {
-    if (!r.active || r.manual) continue;   // manual: 받은 날 직접 기록 (현금 등)
+    if (!r.active || r.manual || r.type === 'fund') continue;   // manual: 받은 날 직접 기록 · fund: 모으는 돈(기록 없음)
     if (!r.lastGen) { r.lastGen = initLastGen(r, today); continue; }
     let m = addMonths(r.lastGen, 1);
     let guard = 0;
@@ -370,7 +370,7 @@ export function forecast(st, M, today) {
 // ── 간단 화면: 한 달 돈 흐름 (가계부 한 달 기준, 이미 기록 + 아직 안 온 반복 항목) ──
 // 들어온 돈: income(수입) · borrow(빌린 돈·저축에서 꺼냄)
 // 나간 돈: fixed(고정비) · card(카드값) · living(생활비) · saving(저축) · repay(대출 상환)
-export const FLOW_KEYS = ['income', 'borrow', 'fixed', 'card', 'living', 'saving', 'repay'];
+export const FLOW_KEYS = ['income', 'borrow', 'fixed', 'fund', 'card', 'living', 'saving', 'repay'];
 export function flowKey(st, t, A, C) {
   const a = A[t.accountId];
   if (!a) return null;
@@ -393,6 +393,7 @@ export function flowKey(st, t, A, C) {
   return null;
 }
 export function recurringKey(st, r, A, C) {
+  if (r.type === 'fund') return 'fund';
   return flowKey(st, { type: r.type, accountId: r.accountId, toAccountId: r.toAccountId, categoryId: r.categoryId }, A, C);
 }
 export const recordedFor = (st, r, m) => st.tx.some(t => !t.deleted && t.recurringId === r.id && (t.recurMonth || ymOf(t.date)) === m);
@@ -401,7 +402,7 @@ export const recordedFor = (st, r, m) => st.tx.some(t => !t.deleted && t.recurri
 export function pendingRecurring(st, from, to, today) {
   const out = [];
   for (const r of st.recurring) {
-    if (!r.active) continue;
+    if (!r.active || r.type === 'fund') continue;
     for (let m = ymOf(from); m <= ymOf(to); m = addMonths(m, 1)) {
       const d = dateIn(m, r.day);
       if (d < from || d > to) continue;
@@ -426,18 +427,47 @@ export function monthFlow(st, ym, today) {
   const done = {}, plan = {};
   for (const k of FLOW_KEYS) { done[k] = 0; plan[k] = 0; }
   const byCat = {};
+  // 모으는 돈: 이 달 적립액을 고정비처럼 빼고, 그 분류의 지출은 모은 돈에서 나간 것으로 본다
+  const fundOf = {};
+  for (const r of st.recurring) {
+    if (r.type !== 'fund' || !r.active || (r.since && ym < r.since)) continue;
+    (from > today ? plan : done).fund += Number(r.amount) || 0;
+    for (const id of r.categoryIds || []) fundOf[id] = r;
+  }
+  const fundSpent = {};
   for (const t of live(st)) {
     if (t.date < from || t.date > to) continue;
     const k = flowKey(st, t, A, C);
     if (!k) continue;
     const amt = Number(t.amount) || 0;
+    if (k === 'living' && fundOf[t.categoryId]) { fundSpent[fundOf[t.categoryId].id] = (fundSpent[fundOf[t.categoryId].id] || 0) + amt; continue; }
     done[k] += amt;
     if (k === 'living' || k === 'fixed') byCat[t.categoryId] = (byCat[t.categoryId] || 0) + amt;
   }
   const pending = pendingRecurring(st, from, to, today).map(p => ({ ...p, key: recurringKey(st, p.r, A, C) })).filter(p => p.key);
   for (const p of pending) plan[p.key] += Number(p.r.amount) || 0;
   const sum = (o, ks) => ks.reduce((x, k) => x + o[k], 0);
-  const IN = ['income', 'borrow'], OUT = ['fixed', 'card', 'living', 'saving', 'repay'];
+  const IN = ['income', 'borrow'], OUT = ['fixed', 'fund', 'card', 'living', 'saving', 'repay'];
   const inDone = sum(done, IN), inPlan = sum(plan, IN), outDone = sum(done, OUT), outPlan = sum(plan, OUT);
-  return { from, to, done, plan, byCat, pending, inDone, inPlan, outDone, outPlan, left: inDone + inPlan - outDone - outPlan };
+  return { from, to, done, plan, byCat, pending, fundSpent, inDone, inPlan, outDone, outPlan, left: inDone + inPlan - outDone - outPlan };
+}
+
+// 모으는 돈 잔액: 시작한 달부터 이번 달까지 적립 − 그 분류로 쓴 돈
+export function fundStatus(st, r, today) {
+  const sd = monthStart(st);
+  const cur = bookYm(today, sd);
+  const since = r.since || cur;
+  if (since > cur) return { months: 0, saved: 0, spent: 0, balance: 0, monthSpent: 0 };
+  let months = 0;
+  for (let m = since; m <= cur; m = addMonths(m, 1)) months++;
+  const start = bookRange(since, sd)[0], [mFrom] = bookRange(cur, sd);
+  const ids = new Set(r.categoryIds || []);
+  let spent = 0, monthSpent = 0;
+  for (const t of live(st)) {
+    if (t.type !== 'expense' || !ids.has(t.categoryId) || t.date < start || t.date > today) continue;
+    spent += Number(t.amount) || 0;
+    if (t.date >= mFrom) monthSpent += Number(t.amount) || 0;
+  }
+  const saved = months * (Number(r.amount) || 0);
+  return { months, saved, spent, balance: saved - spent, monthSpent };
 }
