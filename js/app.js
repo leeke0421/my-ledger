@@ -9,7 +9,7 @@ import * as M from './model.js';
 import { seedState, migrate, PALETTE } from './seed.js';
 import { parseSms } from './sms.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const { esc, won, man } = U;
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet');
@@ -683,6 +683,11 @@ function vSettings() {
     <p class="small muted">새 버전이 있어도 저절로 바뀌지 않아요. 직접 '업데이트'를 눌러야 적용돼요.</p>
     <div class="btnrow">${updateReady ? '<button class="btn primary" data-act="applyUpdate">새 버전 적용</button>' : ''}<button class="btn" data-act="checkUpdate">업데이트 확인</button></div>
   </section>
+  <section class="card"><b>📥 엑셀 정리분 가져오기</b>
+    <p class="small muted">토리가 만들어 준 가져오기 파일(.json)을 넣으면 거래·계정·분류가 한 번에 들어가요. 같은 파일은 두 번 들어가지 않아요. 다 넣은 뒤에는 휴대폰에서 그 파일을 지워 주세요.</p>
+    ${(s.imports || []).map(i => `<div class="kv small"><span>${esc(i.title)}</span><b>${i.count}건 · ${new Date(i.at).toLocaleDateString('ko-KR')}</b></div>`).join('')}
+    <label class="btn file">가져오기 파일 고르기<input type="file" accept=".json,application/json" data-file="importData" hidden></label>
+  </section>
   <section class="card"><b>☁️ 기기 동기화 · 부부 공유</b>
     <p class="small muted">구글 드라이브 '잠긴 상자' 동기화와 남편 공유는 다음 업데이트에서 추가돼요. 그 전까지는 백업 파일로 기기를 옮길 수 있어요.</p>
   </section>
@@ -690,6 +695,89 @@ function vSettings() {
     <p class="small muted">이 기기의 가계부를 완전히 지워요. 백업이 없으면 되돌릴 수 없어요.</p>
     <button class="btn danger" data-act="wipe">이 기기에서 지우기</button>
   </section>`;
+}
+
+// ── 엑셀 정리분 가져오기 ──────────────────────────────
+// 파일은 이름으로 계정·분류를 가리킨다. 없으면 만들고, 있으면 그대로 쓴다.
+let importFile = null;
+function importPreview(obj) {
+  const s = st();
+  if ((s.imports || []).some(i => i.key === obj.importKey)) return toast('이미 가져온 파일이에요');
+  importFile = obj;
+  let inc = 0, exp = 0, trf = 0;
+  for (const t of obj.tx) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; else trf += t.amount; }
+  const newAcc = (obj.accounts || []).filter(a => !s.accounts.some(x => x.name === a.name));
+  const newCat = (obj.categories || []).filter(c => !s.categories.some(x => x.name === c.name));
+  const touched = (obj.expect || []).map(e => {
+    const a = s.accounts.find(x => x.name === e.account);
+    const used = a && (Number(a.initial) || M.live(s).some(t => t.accountId === a.id || t.toAccountId === a.id));
+    return used ? `<p class="small neg">⚠️ '${esc(e.account)}'에 이미 기록이 있어요. 가져온 뒤 잔액은 기존 기록까지 더해져요.</p>` : '';
+  }).join('');
+  openSheet(`<div class="stack">
+    <div class="sheet-head"><b>가져오기 확인</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
+    <b>${esc(obj.title || '')}</b>
+    <div class="kv"><span>거래</span><b>${obj.tx.length}건</b></div>
+    <div class="kv"><span>수입</span><b class="pos">${won(inc)}</b></div>
+    <div class="kv"><span>지출</span><b class="neg">${won(exp)}</b></div>
+    <div class="kv"><span>이체 (저축·카드값 등)</span><b>${won(trf)}</b></div>
+    ${newAcc.length ? `<div class="small muted">새로 만들 계정: ${newAcc.map(a => esc(a.name)).join(', ')}</div>` : ''}
+    ${newCat.length ? `<div class="small muted">새로 만들 분류: ${newCat.map(c => esc(c.name)).join(', ')}</div>` : ''}
+    ${(obj.expect || []).map(e => `<div class="kv"><span>가져온 뒤 ${esc(e.account)} 잔액 (${esc(e.label || '')})</span><b>${won(e.balance)}</b></div>`).join('')}
+    ${touched}
+    <button class="btn primary big" data-act="doImport">가져오기</button>
+  </div>`);
+}
+
+function applyImport(obj) {
+  const s = st();
+  const findAcc = n => s.accounts.find(a => a.name === n);
+  const findCat = n => s.categories.find(c => c.name === n);
+  for (const r of obj.renameCategories || []) {
+    if (!findCat(r.to)) { const c = findCat(r.from); if (c) c.name = r.to; }
+  }
+  for (const c of obj.categories || []) {
+    if (!findCat(c.name)) s.categories.push({ id: U.uid(), wallet: 'shared', allowanceMode: 'include', taxTag: '', archived: false, order: s.categories.length, ...c });
+  }
+  for (const spec of obj.accounts || []) {
+    const { payAccount, linkedAccount, ...a } = spec;
+    let x = findAcc(a.name);
+    if (!x) {
+      x = { id: U.uid(), wallet: 'me', initial: 0, archived: false, color: PALETTE[s.accounts.length % PALETTE.length], order: s.accounts.length, ...a };
+      if (M.isCard(x)) Object.assign(x, { cycleStart: 1, cycleOffset: 1, payDay: 14, budget: 0, smsKey: '', ...a });
+      s.accounts.push(x);
+    } else if (a.initial) {
+      x.initial = (Number(x.initial) || 0) + Number(a.initial);
+    }
+    if (payAccount && findAcc(payAccount)) x.payAccountId = findAcc(payAccount).id;
+    if (linkedAccount && findAcc(linkedAccount)) x.linkedAccountId = findAcc(linkedAccount).id;
+  }
+  let n = 0;
+  const skipped = [];
+  for (const it of obj.tx) {
+    const a = findAcc(it.account);
+    const to = it.to ? findAcc(it.to) : null;
+    const c = it.category ? findCat(it.category) : null;
+    if (!a || (it.type === 'transfer' && !to) || (it.type !== 'transfer' && !c)) { skipped.push(it.memo || it.merchant || it.key); continue; }
+    const t = { id: U.uid(), createdAt: Date.now() + n, updatedAt: Date.now(), importKey: `${obj.importKey}:${it.key}`, type: it.type, amount: Number(it.amount), date: it.date, accountId: a.id };
+    if (it.type === 'transfer') {
+      t.toAccountId = to.id;
+      if (to.type === 'savings') { t.attribYear = U.yearOf(it.date); t.person = it.person || 'me'; }
+    } else t.categoryId = c.id;
+    if (it.memo) t.memo = it.memo;
+    if (it.merchant) t.merchant = it.merchant;
+    if (it.shared) t.shared = true;
+    if (it.type === 'expense' && a.type === 'hybrid') t.payMode = it.payMode || 'check';
+    if (it.type === 'income' && a.type === 'vault') t.vaultStatus = 'in';
+    s.tx.push(t);
+    n++;
+  }
+  for (const name of obj.archiveIfUnused || []) {
+    const a = findAcc(name);
+    if (a && !Number(a.initial) && !M.live(s).some(t => t.accountId === a.id || t.toAccountId === a.id)
+      && !s.accounts.some(x => x.payAccountId === a.id || x.linkedAccountId === a.id)) a.archived = true;
+  }
+  s.imports.push({ key: obj.importKey, title: obj.title || '가져오기', at: Date.now(), count: n });
+  return { n, skipped };
 }
 
 const VIEWS = { home: vHome, cards: vCards, tx: vTx, plan: vPlan, more: vMore, savings: vSavings, vault: vVault, report: vReport, accounts: vAccounts, categories: vCategories, recurring: vRecurring, settings: vSettings };
@@ -1167,6 +1255,27 @@ const ACTS = {
   lockMode: () => renderLockPw(),
   forgot: () => renderForgot(),
   backToLock: () => renderLock(),
+  doImport: async () => {
+    if (!importFile) return;
+    const obj = importFile;
+    importFile = null;
+    const { n, skipped } = applyImport(obj);
+    await save();
+    const { bal } = M.balances(st());
+    const checks = (obj.expect || []).map(e => {
+      const a = st().accounts.find(x => x.name === e.account);
+      const v = a ? bal[a.id] || 0 : 0;
+      return `<div class="kv"><span>${esc(e.account)} 잔액</span><b>${won(v)}</b></div>
+        <p class="small ${v === e.balance ? 'pos' : 'neg'}">${v === e.balance ? `✅ ${esc(e.label || '')} ${won(e.balance)}과 같아요` : `⚠️ ${esc(e.label || '')} ${won(e.balance)}과 ${won(v - e.balance)} 차이 (기존 기록 때문일 수 있어요)`}</p>`;
+    }).join('');
+    render();
+    openSheet(`<div class="stack"><div class="sheet-head"><b>가져오기 완료</b><button type="button" class="btn ghost small" data-act="closeSheet">닫기</button></div>
+      <div class="kv"><span>들어간 거래</span><b>${n}건</b></div>
+      ${skipped.length ? `<p class="small neg">못 넣은 항목 ${skipped.length}건: ${skipped.map(esc).join(', ')}</p>` : ''}
+      ${checks}
+      <p class="small muted">이제 휴대폰에 받은 가져오기 파일은 지워 주세요. 앱 안의 데이터는 잠긴 상태로 저장됐어요.</p>
+      <button class="btn primary big" data-act="closeSheet">확인</button></div>`);
+  },
   wipe: async () => {
     const ans = prompt('이 기기의 가계부를 모두 지우려면 "삭제"라고 입력하세요.');
     if (ans !== '삭제') return;
@@ -1514,10 +1623,14 @@ document.addEventListener('change', async e => {
     if (!file) return;
     try {
       const obj = JSON.parse(await file.text());
+      if (el.dataset.file === 'importData') {
+        if (!obj || obj.app !== 'gagyebu-import' || !Array.isArray(obj.tx)) return toast('가져오기 파일이 아니에요');
+        return importPreview(obj);
+      }
       if (!isBackup(obj)) return toast('가계부 백업 파일이 아니에요');
       restoreFile = obj;
       restoreSheet(el.dataset.file === 'restoreGate');
-    } catch (err) { toast('파일을 읽을 수 없어요'); }
+    } catch (err) { console.error(err); toast('파일을 읽을 수 없어요'); }
   }
 });
 window.addEventListener('hashchange', () => {

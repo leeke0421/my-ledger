@@ -105,6 +105,7 @@ export function migrate(st) {
   st.budgets = st.budgets || {};
   st.merchantMap = st.merchantMap || {};
   st.recurring = st.recurring || [];
+  st.imports = st.imports || [];
   st.schema = SCHEMA;
   return st;
 }
